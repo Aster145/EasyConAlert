@@ -1,0 +1,10 @@
+bin/
+obj/
+build/
+publish/
+dist/
+*.user
+.vs/
+config.json
+alerts.log
+alerts.log.1

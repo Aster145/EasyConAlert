@@ -12,7 +12,7 @@
 
 ## 一、下载与运行
 
-到 [Releases](../../releases) 下载 `EasyConAlert-v1.0.0.zip`，解压后双击 **`EasyConAlert.exe`** 即可运行。
+到 [Releases](../../releases) 下载 `EasyConAlert-v1.0.1.zip`，解压后双击 **`EasyConAlert.exe`** 即可运行。
 
 | 文件 | 说明 |
 |---|---|
@@ -34,23 +34,29 @@
 
 ## 二、EasyCon 端对接配置
 
-在 EasyCon 的推送设置里新增一条推送：
+在 EasyCon 的推送配置界面，点「添加配置」，按下面填写（字段名就是 EasyCon 界面上的标签）：
 
-```
-名称:    本地弹窗
-启用:    ✔
-方法:    POST
-URL:     http://127.0.0.1:8090/alert
-headers: Content-Type = application/x-www-form-urlencoded
-body:    title={{title}}&content={{content}}
-```
+| EasyCon 字段 | 填什么 |
+|---|---|
+| 推送名称* | 随便起，例如 `本地弹窗` |
+| 开关 | 打开 |
+| url* | `http://127.0.0.1:8090/alert`（EasyCon 在别的设备上时，换成设置窗口里显示的局域网地址） |
+| token* | 本程序没设令牌时**留空**即可（EasyCon 只强制要求名称和 url）；设了令牌就填同一个值 |
+| 请求方法(可选) | `POST` |
+| headers(可选) | Key `Content-Type`，Value `application/x-www-form-urlencoded` |
+| body(可选) | `title={{title}}&content={{content}}`；设了令牌时用 `title={{title}}&content={{content}}&token={{token}}` |
+| 变量(可选) | 不用填 |
 
-- EasyCon 和本程序在**同一台电脑**上时，URL 用 `127.0.0.1`。
-- EasyCon 在**另一台设备**上时，把 `127.0.0.1` 换成本机局域网 IP。设置窗口顶部会直接显示完整地址（例如 `http://192.168.1.5:8090/alert`），点「复制」即可。
-- 如果在本程序里设置了**令牌**（例如 `abc123`），EasyCon 端要在推送配置的 token 填 `abc123`，并把 body 改为：
-  ```
-  title={{title}}&content={{content}}&token={{token}}
-  ```
+点「保存」后，在脚本里写 `ALERT "测试一下"` 运行即可。
+
+> **更省事的做法**：EasyCon 自带的「自定义Webhook」模板（headers 为 `Authorization: Bearer {{token}}` 和 `Content-Type: application/json`，body 为 `{"msg":"{{content}}"}`）**本程序可以直接识别**，只需把 url 改成上面的地址，再把开关打开。这种方式的标题固定为「伊机控消息」。
+
+注意事项：
+
+- EasyCon **不填 Content-Type 时会一律按 `application/json` 发送**。从 v1.0.1 起，本程序会自动识别「声明为 JSON、实际内容是表单」的请求，不过还是建议按上表填写 header。
+- headers 和变量这两栏，**Key 和 Value 都要填**，只填一边的行会被 EasyCon 丢掉。
+- `{{title}}` 和 `{{content}}` 会被 EasyCon 做 UrlEncode，本程序会自动解码；`{{token}}` 和自定义变量则原样替换。
+- EasyCon 每条推送的超时是 10 秒，只看 HTTP 状态码是否为 2xx。
 
 ### 支持的全部推送格式（URL 路径任意，例如 /alert）
 

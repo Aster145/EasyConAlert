@@ -65,6 +65,10 @@ namespace EasyConAlert
                 string trimmed = bodyText.TrimStart();
 
                 bool looksJson = trimmed.StartsWith("{");
+                // EasyCon 不填 Content-Type 时一律按 application/json 发送；
+                // 若声明是 JSON 但内容其实是 a=1&b=2 表单，按表单处理
+                bool looksForm = !looksJson && bodyText.Contains("=") && !bodyText.Contains("\n");
+                if (ct.Contains("json") && looksForm) ct = "application/x-www-form-urlencoded";
                 if (ct.Contains("json") || (ct.Length == 0 || ct.Contains("text/plain")) && looksJson)
                 {
                     object root;
@@ -80,12 +84,7 @@ namespace EasyConAlert
                         }
                         fmt = "POST JSON";
                     }
-                    else if (ct.Contains("json"))
-                    {
-                        error = "JSON 格式错误";
-                        return ParseResult.BadRequest;
-                    }
-                    else
+                    else // 声明 JSON 但解析失败：当作纯文本显示，宁可多弹也不丢消息
                     {
                         fields["content"] = bodyText.Trim();
                         fmt = "纯文本";

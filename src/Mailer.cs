@@ -57,20 +57,24 @@ namespace EasyConAlert
         /// <summary>测试用：跳过证书校验（正式运行时始终为 false）。</summary>
         public static bool InsecureSkipCertCheckForTests = false;
 
-        public static void SendAlertAsync(SmtpConfig cfg, AlertMessage msg)
+        /// <summary>异步发送；done(错误信息)，成功时为 null。</summary>
+        public static void SendAlertAsync(SmtpConfig cfg, AlertMessage msg, Action<string> done)
         {
             var c = cfg.Clone();
             ThreadPool.QueueUserWorkItem(delegate
             {
+                string err = null;
                 try
                 {
-                    Send(c, "[EasyCon] " + msg.Title, BuildBody(msg));
+                    Send(c, "[EasyCon] " + (msg.IsTest ? "[测试] " : "") + msg.Title, BuildBody(msg));
                     Logger.Info(string.Format("邮件发送成功 → {0}  主题=[EasyCon] {1}", c.To, Logger.OneLine(msg.Title)));
                 }
                 catch (Exception ex)
                 {
+                    err = ex.Message;
                     Logger.Error("邮件发送失败：" + ex.Message);
                 }
+                if (done != null) { try { done(err); } catch { } }
             });
         }
 

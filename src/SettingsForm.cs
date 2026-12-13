@@ -10,20 +10,29 @@ namespace EasyConAlert
     public class SettingsForm : Form
     {
         private readonly AppConfig _orig;
+        private readonly Func<string, string, string> _sendTest;
+        private readonly Action _showHistory;
         public AppConfig Result { get; private set; }
         public bool AutoStartResult { get; private set; }
 
         private float _s = 1f;
         private TextBox txtLanUrl, txtLocalUrl;
-        private NumericUpDown numPort, numSeconds, numMax, numSmtpPort;
+        private NumericUpDown numPort, numSeconds, numMax, numSmtpPort, numHistory;
+        private ComboBox cboPreset;
+        private Label lblPresetHint, lblTestStatus;
+        private TextBox txtTestTitle, txtTestContent;
+        private Button btnTest;
+        private bool _applyingPreset;
         private CheckBox chkLan, chkSound, chkAutoStart, chkSmtp, chkSsl, chkShowPwd;
         private TextBox txtToken, txtSound, txtHost, txtUser, txtPwd, txtFrom, txtTo, txtKeywords;
         private Button btnTestMail;
         private Label lblMailStatus;
 
-        public SettingsForm(AppConfig cfg)
+        public SettingsForm(AppConfig cfg, Func<string, string, string> sendTest, Action showHistory)
         {
             _orig = cfg.Clone();
+            _sendTest = sendTest;
+            _showHistory = showHistory;
             Text = "EasyCon 推送接收器 - 设置";
             Font = PickUiFont();
             FormBorderStyle = FormBorderStyle.FixedDialog;
@@ -73,13 +82,36 @@ namespace EasyConAlert
             AddRow(urlGrid, "局域网：", txtLanUrl, CopyButton(txtLanUrl));
             AddRow(urlGrid, "本机：", txtLocalUrl, CopyButton(txtLocalUrl));
             urlBox.Controls.Add(urlGrid);
+
+            var testBox = NewGroup("测试通知");
+            var testGrid = NewGrid(3);
+            txtTestTitle = new TextBox { Width = S(230), Text = "测试通知" };
+            AddRow(testGrid, "标题：", txtTestTitle, null);
+            txtTestContent = new TextBox { Width = S(230), Text = "找到闪光了！（这是一条测试通知）" };
+            AddRow(testGrid, "内容：", txtTestContent, null);
+            btnTest = new Button { Text = "发送测试通知", AutoSize = true, Margin = new Padding(0, S(2), S(4), S(2)) };
+            btnTest.Click += OnSendTest;
+            var btnHist = new Button { Text = "历史通知…", AutoSize = true, Margin = new Padding(0, S(2), 0, S(2)) };
+            btnHist.Click += delegate { if (_showHistory != null) _showHistory(); };
+            var testBtns = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = false, Margin = new Padding(S(3), 0, 0, 0), Anchor = AnchorStyles.Left };
+            testBtns.Controls.Add(btnTest);
+            testBtns.Controls.Add(btnHist);
+            AddRow(testGrid, "", testBtns, null, 2);
+            testGrid.Controls.Add(new Label { AutoSize = true, Text = "", Margin = new Padding(0) });
+            lblTestStatus = new Label { AutoSize = true, Text = "走完整流程：弹窗 + 铃声 + 邮件规则 + 历史记录（按已保存的设置）。含触发关键词时会真的发邮件，主题带 [测试]", ForeColor = SystemColors.GrayText, Margin = new Padding(S(3), 0, S(3), S(3)), MaximumSize = new Size(S(300), 0) };
+            testGrid.Controls.Add(lblTestStatus);
+            testGrid.SetColumnSpan(lblTestStatus, 2);
+            testBox.Controls.Add(testGrid);
             root.Controls.Add(urlBox);
 
             // ---- 中部：左右两栏 ----
             var cols = new TableLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 2, Margin = new Padding(0) };
             cols.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             cols.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-            cols.Controls.Add(BuildGeneral(), 0, 0);
+            var left = new TableLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 1, Margin = new Padding(0), Anchor = AnchorStyles.Top | AnchorStyles.Left };
+            left.Controls.Add(BuildGeneral());
+            left.Controls.Add(testBox);
+            cols.Controls.Add(left, 0, 0);
             cols.Controls.Add(BuildMail(), 1, 0);
             root.Controls.Add(cols);
 
@@ -147,6 +179,8 @@ namespace EasyConAlert
             numMax = Num(1, 20, S(110));
             AddRow(g, "弹窗堆叠上限：", numMax, null);
             AddHint(g, "同时显示的弹窗超过上限时，自动关闭最旧的一条");
+            numHistory = Num(10, 10000, S(110));
+            AddRow(g, "历史保留条数：", numHistory, null);
 
             txtToken = new TextBox { Width = S(230) };
             AddRow(g, "令牌校验：", txtToken, null);
@@ -180,6 +214,15 @@ namespace EasyConAlert
 
             chkSmtp = new CheckBox { Text = "启用邮件通知", AutoSize = true };
             AddRow(g, "", chkSmtp, null, 2);
+
+            cboPreset = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = S(230), MaxDropDownItems = 16 };
+            cboPreset.Items.Add(SmtpPresets.CustomName);
+            foreach (var p in SmtpPresets.All) cboPreset.Items.Add(p.Name);
+            AddRow(g, "邮箱类型：", cboPreset, null);
+            lblPresetHint = new Label { AutoSize = true, ForeColor = SystemColors.GrayText, Margin = new Padding(S(3), 0, S(3), S(5)), MaximumSize = new Size(S(300), 0), Text = "选择后自动填写服务器、端口和 SSL；填写发件账号时也会自动识别" };
+            g.Controls.Add(new Label { AutoSize = true, Text = "", Margin = new Padding(0) });
+            g.Controls.Add(lblPresetHint);
+            g.SetColumnSpan(lblPresetHint, 2);
 
             txtHost = new TextBox { Width = S(230) };
             AddRow(g, "SMTP 服务器：", txtHost, null);
@@ -313,6 +356,7 @@ namespace EasyConAlert
             chkLan.Checked = c.AllowLan;
             numSeconds.Value = c.PopupSeconds;
             numMax.Value = c.MaxPopups;
+            numHistory.Value = Math.Max(10, Math.Min(10000, c.HistoryMax));
             txtToken.Text = c.Token;
             chkSound.Checked = c.SoundEnabled;
             txtSound.Text = c.SoundFile;
@@ -327,6 +371,13 @@ namespace EasyConAlert
             txtFrom.Text = c.Smtp.From;
             txtTo.Text = c.Smtp.To;
             txtKeywords.Text = c.Smtp.Keywords;
+
+            SyncPresetFromFields();
+            cboPreset.SelectedIndexChanged += delegate { OnPresetChanged(); };
+            txtHost.TextChanged += delegate { if (!_applyingPreset) SyncPresetFromFields(); };
+            numSmtpPort.ValueChanged += delegate { if (!_applyingPreset) SyncPresetFromFields(); };
+            chkSsl.CheckedChanged += delegate { if (!_applyingPreset) SyncPresetFromFields(); };
+            txtUser.Leave += delegate { AutoDetectPreset(); };
 
             numPort.ValueChanged += delegate { RefreshUrls(); };
             chkLan.CheckedChanged += delegate { RefreshUrls(); };
@@ -348,6 +399,7 @@ namespace EasyConAlert
             c.AllowLan = chkLan.Checked;
             c.PopupSeconds = (int)numSeconds.Value;
             c.MaxPopups = (int)numMax.Value;
+            c.HistoryMax = (int)numHistory.Value;
             c.Token = txtToken.Text.Trim();
             c.SoundEnabled = chkSound.Checked;
             c.SoundFile = txtSound.Text.Trim().Trim('"');
@@ -361,6 +413,73 @@ namespace EasyConAlert
             c.Smtp.To = txtTo.Text.Trim();
             c.Smtp.Keywords = txtKeywords.Text.Trim();
             return c;
+        }
+
+        // ---------------- SMTP 预设 ----------------
+        private void OnPresetChanged()
+        {
+            if (_applyingPreset) return;
+            int idx = cboPreset.SelectedIndex - 1;
+            var p = idx >= 0 && idx < SmtpPresets.All.Count ? SmtpPresets.All[idx] : null;
+            if (p == null) { lblPresetHint.Text = "自定义：手动填写服务器、端口和 SSL"; return; }
+            _applyingPreset = true;
+            txtHost.Text = p.Host;
+            numSmtpPort.Value = p.Port;
+            chkSsl.Checked = p.Ssl;
+            _applyingPreset = false;
+            lblPresetHint.Text = "授权码：" + p.Hint;
+        }
+
+        /// <summary>根据当前服务器/端口/SSL 反选下拉框（手动改了参数就显示“自定义”）。</summary>
+        private void SyncPresetFromFields()
+        {
+            var p = SmtpPresets.ByHost(txtHost.Text);
+            bool exact = p != null && p.Port == (int)numSmtpPort.Value && p.Ssl == chkSsl.Checked;
+            _applyingPreset = true;
+            cboPreset.SelectedIndex = exact ? SmtpPresets.All.IndexOf(p) + 1 : 0;
+            _applyingPreset = false;
+            lblPresetHint.Text = exact ? "授权码：" + p.Hint
+                : (txtHost.Text.Trim().Length == 0 ? "选择后自动填写服务器、端口和 SSL；填写发件账号时也会自动识别" : "自定义：手动填写服务器、端口和 SSL");
+        }
+
+        /// <summary>发件账号失去焦点时按域名自动选择预设（服务器为空或仍是某个预设的默认值时才覆盖）。</summary>
+        private void AutoDetectPreset()
+        {
+            var p = SmtpPresets.ByEmail(txtUser.Text);
+            if (p == null) return;
+            string host = txtHost.Text.Trim();
+            if (host.Length > 0 && SmtpPresets.ByHost(host) == null) return; // 用户填了自定义服务器，不覆盖
+            int want = SmtpPresets.All.IndexOf(p) + 1;
+            if (cboPreset.SelectedIndex == want) return;
+            cboPreset.SelectedIndex = want; // 触发 OnPresetChanged 填写参数
+        }
+
+        // ---------------- 测试通知 ----------------
+        private void OnSendTest(object sender, EventArgs e)
+        {
+            if (_sendTest == null) return;
+            string title = txtTestTitle.Text.Trim();
+            string content = txtTestContent.Text.Trim();
+            if (title.Length == 0 && content.Length == 0) { content = "测试"; txtTestContent.Text = content; }
+            btnTest.Enabled = false;
+            lblTestStatus.ForeColor = SystemColors.GrayText;
+            lblTestStatus.Text = "正在发送…";
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                string err = _sendTest(title, content);
+                try
+                {
+                    BeginInvoke((Action)delegate
+                    {
+                        btnTest.Enabled = true;
+                        lblTestStatus.ForeColor = err == null ? Color.FromArgb(0, 128, 0) : Color.FromArgb(200, 0, 0);
+                        lblTestStatus.Text = err == null
+                            ? "✔ 已发送，右下角应出现弹窗并响铃；邮件是否发送可在「历史通知」里查看"
+                            : "✘ 发送失败：" + err;
+                    });
+                }
+                catch { }
+            });
         }
 
         private void OnBrowseSound(object sender, EventArgs e)

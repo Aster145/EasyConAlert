@@ -8,3 +8,4 @@ dist/
 config.json
 alerts.log
 alerts.log.1
+history.json

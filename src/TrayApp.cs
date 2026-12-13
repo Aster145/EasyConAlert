@@ -42,6 +42,7 @@ namespace EasyConAlert
         private readonly PopupManager _popups = new PopupManager();
         private volatile AppConfig _cfg;
         private SettingsForm _settings;
+        private HistoryForm _history;
         private ToolStripMenuItem _miUrl, _miAutoStart, _miStatus;
         private string _listenError;
 
@@ -54,6 +55,8 @@ namespace EasyConAlert
 
             _cfg = LoadConfig();
             Logger.Info(string.Format("===== 程序启动 v{0}{1}  数据目录={2}", Version, fromAutostart ? "（开机自启）" : "", AppPaths.DataDir));
+            HistoryStore.MaxItems = _cfg.HistoryMax;
+            HistoryStore.Load();
 
             _tray = new NotifyIcon
             {
@@ -130,21 +133,33 @@ namespace EasyConAlert
         {
             var c = _cfg;
             // 后台线程：写日志、判断邮件
-            Logger.Info(string.Format("收到通知 来源={0} 格式={1}{2} 标题={3} 内容={4}",
-                msg.RemoteIp, msg.Format, msg.BodyWasGb18030 ? "(GB18030)" : "", Logger.OneLine(msg.Title), Logger.OneLine(msg.Content)));
+            Logger.Info(string.Format("收到{5}通知 来源={0} 格式={1}{2} 标题={3} 内容={4}",
+                msg.RemoteIp, msg.Format, msg.BodyWasGb18030 ? "(GB18030)" : "", Logger.OneLine(msg.Title), Logger.OneLine(msg.Content), msg.IsTest ? "测试" : ""));
 
-            if (c.Smtp.Enabled)
+            string mailStatus;
+            bool sendMail = false;
+            if (!c.Smtp.Enabled) mailStatus = "未启用";
+            else
             {
                 string matched;
                 if (KeywordFilter.ShouldSend(c.Smtp.Keywords, msg.Title, msg.Content, out matched))
                 {
                     if (matched != null) Logger.Info("命中邮件关键词「" + matched + "」，准备发送邮件");
-                    Mailer.SendAlertAsync(c.Smtp, msg);
+                    mailStatus = "发送中…";
+                    sendMail = true;
                 }
                 else
                 {
+                    mailStatus = "未命中关键词";
                     Logger.Info("邮件未发送：标题/内容未命中触发关键词 [" + c.Smtp.Keywords + "]");
                 }
+            }
+
+            var entry = HistoryStore.Add(msg, mailStatus);
+            if (sendMail)
+            {
+                long id = entry.Id;
+                Mailer.SendAlertAsync(c.Smtp, msg, err => HistoryStore.UpdateMail(id, err == null ? "已发送" : "失败：" + err));
             }
 
             // UI 线程：弹窗 + 铃声（不受关键词过滤影响）
@@ -178,6 +193,8 @@ namespace EasyConAlert
             var miSettings = new ToolStripMenuItem("设置…");
             miSettings.Font = new Font(miSettings.Font, FontStyle.Bold);
             miSettings.Click += delegate { ShowSettings(); };
+            var miHistory = new ToolStripMenuItem("历史通知…");
+            miHistory.Click += delegate { ShowHistory(); };
             var miTest = new ToolStripMenuItem("发送测试通知");
             miTest.Click += delegate { SendTestAlert(); };
             var miLog = new ToolStripMenuItem("打开日志");
@@ -192,7 +209,7 @@ namespace EasyConAlert
             m.Items.AddRange(new ToolStripItem[]
             {
                 header, _miStatus, _miUrl, new ToolStripSeparator(),
-                miSettings, miTest, miLog, miDir, new ToolStripSeparator(),
+                miSettings, miHistory, miTest, new ToolStripSeparator(), miLog, miDir, new ToolStripSeparator(),
                 _miAutoStart, new ToolStripSeparator(), miExit
             });
             m.Opening += delegate { RefreshMenu(); };
@@ -238,33 +255,40 @@ namespace EasyConAlert
             catch (Exception ex) { MessageBox.Show("无法打开：" + path + "\n" + ex.Message, AppName); }
         }
 
-        /// <summary>真正走一遍 HTTP：向自己 POST 一条表单通知，用于验证监听与弹窗。</summary>
+        /// <summary>真正走一遍 HTTP：向自己 POST 一条测试通知，用于验证监听、弹窗、铃声与邮件规则。</summary>
         private void SendTestAlert()
         {
             var c = _cfg;
+            int port = _server.IsRunning ? _server.Port : c.Port;
             ThreadPool.QueueUserWorkItem(delegate
             {
-                try
-                {
-                    var req = (HttpWebRequest)WebRequest.Create("http://127.0.0.1:" + c.Port + "/alert");
-                    req.Method = "POST";
-                    req.Proxy = null;
-                    req.Timeout = 5000;
-                    req.ContentType = "application/x-www-form-urlencoded";
-                    string body = "title=" + Uri.EscapeDataString("测试通知") +
-                                  "&content=" + Uri.EscapeDataString("这是一条测试通知，时间 " + DateTime.Now.ToString("HH:mm:ss")) +
-                                  (string.IsNullOrEmpty(c.Token) ? "" : "&token=" + Uri.EscapeDataString(c.Token));
-                    byte[] data = Encoding.UTF8.GetBytes(body);
-                    req.ContentLength = data.Length;
-                    using (var s = req.GetRequestStream()) s.Write(data, 0, data.Length);
-                    using (var resp = (HttpWebResponse)req.GetResponse()) { }
-                }
-                catch (Exception ex)
-                {
-                    Logger.Error("发送测试通知失败：" + ex.Message);
-                    try { _invoker.BeginInvoke((Action)delegate { _tray.ShowBalloonTip(5000, AppName, "测试通知失败：" + ex.Message, ToolTipIcon.Error); }); } catch { }
-                }
+                string err = TestSender.Send(port, c.Token, "测试通知", "这是一条测试通知，时间 " + DateTime.Now.ToString("HH:mm:ss"));
+                if (err == null) return;
+                Logger.Error("发送测试通知失败：" + err);
+                try { _invoker.BeginInvoke((Action)delegate { _tray.ShowBalloonTip(5000, AppName, "测试通知失败：" + err, ToolTipIcon.Error); }); } catch { }
             });
+        }
+
+        /// <summary>给设置窗口用：按当前运行中的监听端口与已保存令牌发送。</summary>
+        private string SendTestFromSettings(string title, string content)
+        {
+            var c = _cfg;
+            int port = _server.IsRunning ? _server.Port : c.Port;
+            return TestSender.Send(port, c.Token, title, content);
+        }
+
+        private void ShowHistory()
+        {
+            if (_history != null && !_history.IsDisposed)
+            {
+                if (_history.WindowState == FormWindowState.Minimized) _history.WindowState = FormWindowState.Normal;
+                _history.Activate();
+                return;
+            }
+            _history = new HistoryForm();
+            _history.FormClosed += delegate { _history = null; };
+            _history.Show();
+            _history.Activate();
         }
 
         // ---------------- 设置 ----------------
@@ -277,7 +301,7 @@ namespace EasyConAlert
                 return;
             }
             var old = _cfg;
-            using (_settings = new SettingsForm(old))
+            using (_settings = new SettingsForm(old, SendTestFromSettings, ShowHistory))
             {
                 bool wasAuto = AutoStart.IsEnabled();
                 if (_settings.ShowDialog() == DialogResult.OK && _settings.Result != null)
@@ -294,6 +318,7 @@ namespace EasyConAlert
                         MessageBox.Show("保存配置失败：" + ex.Message, AppName, MessageBoxButtons.OK, MessageBoxIcon.Error);
                     }
                     _cfg = nc;
+                    HistoryStore.MaxItems = nc.HistoryMax;
 
                     try
                     {
@@ -317,6 +342,7 @@ namespace EasyConAlert
             Logger.Info("用户退出程序");
             try { _server.Stop(); } catch { }
             try { _popups.CloseAll(); } catch { }
+            try { if (_history != null) _history.Close(); } catch { }
             SoundHelper.StopAll();
             _tray.Visible = false;
             _tray.Dispose();

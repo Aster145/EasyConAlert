@@ -29,6 +29,7 @@ namespace EasyConAlert
         public string Token = "";
         public bool SoundEnabled = true;
         public string SoundFile = "";
+        public int HistoryMax = 500;
         public SmtpConfig Smtp = new SmtpConfig();
 
         public AppConfig Clone()
@@ -63,6 +64,7 @@ namespace EasyConAlert
             cfg.Token = Json.GetString(root, "token", "");
             cfg.SoundEnabled = Json.GetBool(root, "soundEnabled", true);
             cfg.SoundFile = Json.GetString(root, "soundFile", "");
+            cfg.HistoryMax = Clamp(Json.GetInt(root, "historyMax", cfg.HistoryMax), 10, 10000);
 
             var s = Json.GetObject(root, "smtp");
             if (s != null)
@@ -91,6 +93,7 @@ namespace EasyConAlert
             sb.AppendLine("  \"token\": " + Json.Escape(Token ?? "") + ",");
             sb.AppendLine("  \"soundEnabled\": " + (SoundEnabled ? "true" : "false") + ",");
             sb.AppendLine("  \"soundFile\": " + Json.Escape(SoundFile ?? "") + ",");
+            sb.AppendLine("  \"historyMax\": " + HistoryMax + ",");
             sb.AppendLine("  \"smtp\": {");
             sb.AppendLine("    \"enabled\": " + (Smtp.Enabled ? "true" : "false") + ",");
             sb.AppendLine("    \"host\": " + Json.Escape(Smtp.Host ?? "") + ",");

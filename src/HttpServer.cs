@@ -36,7 +36,11 @@ namespace EasyConAlert
             Stop();
             IPAddress ip = address == "127.0.0.1" ? IPAddress.Loopback : IPAddress.Any;
             var l = new TcpListener(ip, port);
-            l.Server.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ExclusiveAddressUse, true);
+            // 不设 ExclusiveAddressUse：Windows 上它会让程序重启后因 TIME_WAIT 连接而在数分钟内无法重新监听。
+            // 也不在 Windows 上设 ReuseAddress（那会允许别的程序抢占同一端口）。
+            // 非 Windows（仅用于开发测试）打开 ReuseAddress，避免 Linux 上 TIME_WAIT 阻止重绑。
+            if (Environment.OSVersion.Platform != PlatformID.Win32NT)
+                l.Server.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
             l.Start(100); // 端口被占用会在这里抛 SocketException
             _listener = l;
             Port = port;

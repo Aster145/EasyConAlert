@@ -29,6 +29,7 @@ namespace EasyConAlert
         public string Format = "";    // GET查询串 / POST表单 / POST JSON / Bark路径 / 纯文本
         public string RemoteIp = "";
         public bool BodyWasGb18030;
+        public bool IsTest;           // 来自本程序“发送测试通知”
         public DateTime Time = DateTime.Now;
     }
 
@@ -146,6 +147,7 @@ namespace EasyConAlert
             }
 
             msg.Token = token;
+            msg.IsTest = req.Header(TestSender.TestHeader) == "1";
             msg.Format = fmt;
 
             if (string.IsNullOrEmpty(title) && string.IsNullOrEmpty(content))

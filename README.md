@@ -166,7 +166,7 @@
 ## 五、邮件附图（采集卡截图）
 
 伊机控 1.7 新增了 `FRAME()`，可以截取**采集卡画面**（不是电脑屏幕），返回 PNG 图片的 Base64 文本。
-本程序读取这个文本，按设置压缩后作为邮件附件发出去，**不需要改伊机控本体**。
+本程序读取这个文本，按设置压缩后**直接显示在邮件正文里**（文字下方），**不需要改伊机控本体**。
 
 ### 1. 伊机控脚本
 
@@ -291,7 +291,7 @@ curl.exe http://127.0.0.1:8090/anytoken/Title/Body
 | `SmtpPresets.cs` | 常用邮箱的 SMTP 预设，以及按域名自动识别 |
 | `HistoryStore.cs` / `HistoryForm.cs` | 历史通知的存储（history.json）和历史窗口 |
 | `TestSender.cs` | 测试通知（向本机端口真实发送一条 HTTP 推送） |
-| `Mailer.cs` | 自带的 SMTP 客户端（支持 465 SSL 直连和 STARTTLS，`System.Net.Mail.SmtpClient` 不支持 465）、图片附件以及关键词过滤 |
+| `Mailer.cs` | 自带的 SMTP 客户端（支持 465 SSL 直连和 STARTTLS，`System.Net.Mail.SmtpClient` 不支持 465）、正文内嵌图片（HTML + cid）以及关键词过滤 |
 | `ShotImage.cs` | 读取伊机控写出的截图（Base64 文本或图片文件），检查有效期，缩放并转 JPEG |
 | `PopupForm.cs` | 右下角通知弹窗与堆叠管理 |
 | `SettingsForm.cs` / `TrayApp.cs` / `Program.cs` | 设置界面、托盘、单实例与命令行 |

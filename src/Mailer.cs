@@ -190,21 +190,71 @@ namespace EasyConAlert
                 return sb.ToString();
             }
 
-            // 正文 + 截图附件（inline，多数邮箱会直接在正文下方显示图片）
-            string boundary = "=_EasyConAlert_" + Guid.NewGuid().ToString("N");
+            // 图片放在正文里：multipart/related 包一份 HTML 正文（<img src="cid:...">）和图片本身；
+            // 另附纯文本正文给不显示 HTML 的邮箱客户端。
+            //   multipart/related
+            //     multipart/alternative
+            //       text/plain
+            //       text/html   ← 正文文字 + 截图
+            //     image/jpeg    ← Content-ID 被 HTML 引用
+            string related = "=_EasyConAlert_rel_" + Guid.NewGuid().ToString("N");
+            string alt = "=_EasyConAlert_alt_" + Guid.NewGuid().ToString("N");
+            string cid = "shot_" + Guid.NewGuid().ToString("N") + "@easyconalert";
             string fileName = "screenshot_" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + img.Ext;
-            sb.Append("Content-Type: multipart/mixed; boundary=\"").Append(boundary).Append("\"\r\n\r\n");
+
+            sb.Append("Content-Type: multipart/related; type=\"multipart/alternative\"; boundary=\"").Append(related).Append("\"\r\n\r\n");
             sb.Append("This is a multi-part message in MIME format.\r\n\r\n");
-            sb.Append("--").Append(boundary).Append("\r\n");
+
+            sb.Append("--").Append(related).Append("\r\n");
+            sb.Append("Content-Type: multipart/alternative; boundary=\"").Append(alt).Append("\"\r\n\r\n");
+
+            sb.Append("--").Append(alt).Append("\r\n");
             sb.Append("Content-Type: text/plain; charset=utf-8\r\n");
             sb.Append("Content-Transfer-Encoding: base64\r\n\r\n");
             AppendBase64(sb, Encoding.UTF8.GetBytes(body ?? ""));
-            sb.Append("--").Append(boundary).Append("\r\n");
+
+            sb.Append("--").Append(alt).Append("\r\n");
+            sb.Append("Content-Type: text/html; charset=utf-8\r\n");
+            sb.Append("Content-Transfer-Encoding: base64\r\n\r\n");
+            AppendBase64(sb, Encoding.UTF8.GetBytes(BuildHtml(body, cid, img)));
+            sb.Append("--").Append(alt).Append("--\r\n\r\n");
+
+            sb.Append("--").Append(related).Append("\r\n");
             sb.Append("Content-Type: ").Append(img.Mime).Append("; name=\"").Append(fileName).Append("\"\r\n");
             sb.Append("Content-Transfer-Encoding: base64\r\n");
+            sb.Append("Content-ID: <").Append(cid).Append(">\r\n");
             sb.Append("Content-Disposition: inline; filename=\"").Append(fileName).Append("\"\r\n\r\n");
             AppendBase64(sb, img.Data);
-            sb.Append("--").Append(boundary).Append("--\r\n");
+            sb.Append("--").Append(related).Append("--\r\n");
+            return sb.ToString();
+        }
+
+        /// <summary>HTML 正文：通知文字（保留换行）+ 截图（宽度自适应，手机上也不会撑出屏幕）。</summary>
+        private static string BuildHtml(string body, string cid, PreparedImage img)
+        {
+            string text = HtmlEncode(body ?? "").Replace("\r\n", "\n").Replace("\n", "<br>\r\n");
+            return "<!DOCTYPE html>\r\n<html><head><meta charset=\"utf-8\"></head>\r\n" +
+                   "<body style=\"font-family:'Microsoft YaHei',sans-serif;font-size:14px;line-height:1.6;color:#222\">\r\n" +
+                   "<div>" + text + "</div>\r\n" +
+                   "<div style=\"margin-top:12px\"><img src=\"cid:" + cid + "\" alt=\"截图\" width=\"" + img.Width + "\"" +
+                   " style=\"max-width:100%;height:auto;border:1px solid #ccc\"></div>\r\n" +
+                   "</body></html>\r\n";
+        }
+
+        private static string HtmlEncode(string s)
+        {
+            var sb = new StringBuilder(s.Length + 16);
+            foreach (char c in s)
+            {
+                switch (c)
+                {
+                    case '&': sb.Append("&amp;"); break;
+                    case '<': sb.Append("&lt;"); break;
+                    case '>': sb.Append("&gt;"); break;
+                    case '"': sb.Append("&quot;"); break;
+                    default: sb.Append(c); break;
+                }
+            }
             return sb.ToString();
         }
 

@@ -155,11 +155,13 @@ namespace EasyConAlert
                 }
             }
 
-            var entry = HistoryStore.Add(msg, mailStatus);
+            bool withImage = sendMail && c.Smtp.AttachImage;
+            var entry = HistoryStore.Add(msg, mailStatus, withImage ? "处理中…" : "");
             if (sendMail)
             {
                 long id = entry.Id;
-                Mailer.SendAlertAsync(c.Smtp, msg, err => HistoryStore.UpdateMail(id, err == null ? "已发送" : "失败：" + err));
+                var smtp = c.Smtp.Clone();
+                ThreadPool.QueueUserWorkItem(delegate { SendMailWithImage(smtp, msg, id, withImage); });
             }
 
             // UI 线程：弹窗 + 铃声（不受关键词过滤影响）
@@ -176,6 +178,41 @@ namespace EasyConAlert
                 });
             }
             catch (Exception ex) { Logger.Error("封送通知到界面线程失败：" + ex.Message); }
+        }
+
+        /// <summary>后台线程：读取并压缩截图 → 存进历史 → 发邮件 → 回写邮件状态。</summary>
+        private static void SendMailWithImage(SmtpConfig smtp, AlertMessage msg, long historyId, bool withImage)
+        {
+            PreparedImage img = null;
+            string note = null;
+            if (withImage)
+            {
+                string reason;
+                try { img = ShotImage.Prepare(smtp, false, out reason); }
+                catch (Exception ex) { img = null; reason = "处理截图出错：" + ex.Message; }
+                if (img != null)
+                {
+                    note = img.Summary;
+                    string saved = HistoryStore.SaveImage(img, msg.Time);
+                    HistoryStore.UpdateImage(historyId, saved, note);
+                    Logger.Info("已附带截图：" + note);
+                }
+                else
+                {
+                    note = "未附带（" + reason + "）";
+                    HistoryStore.UpdateImage(historyId, null, note);
+                    Logger.Warn("邮件未附带截图：" + reason);
+                }
+            }
+
+            string err = null;
+            try { Mailer.SendAlert(smtp, msg, img, note); }
+            catch (Exception ex)
+            {
+                err = ex.Message;
+                Logger.Error("邮件发送失败：" + ex.Message);
+            }
+            HistoryStore.UpdateMail(historyId, err == null ? "已发送" : "失败：" + err);
         }
 
         // ---------------- 托盘菜单 ----------------

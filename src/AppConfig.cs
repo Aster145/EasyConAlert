@@ -17,6 +17,14 @@ namespace EasyConAlert
         public string To = "";
         public string Keywords = "";
 
+        // ---- 邮件附图（伊机控 FRAME() 截图）----
+        public bool AttachImage = false;      // 发邮件时附带截图
+        public string ImageFile = @"D:\EasyConShots\shot.txt"; // 伊机控 WRITEFILE 写出的截图文件（Base64 文本或图片）
+        public int ImageMaxAge = 60;          // 截图文件超过这么多秒没更新就不附带（0=不限制）
+        public bool ImageCompress = true;     // 压缩：缩放 + 转 JPEG
+        public int ImageMaxWidth = 1280;      // 压缩时的最大宽度（像素），0=不缩放
+        public int ImageQuality = 75;         // JPEG 质量 10~100
+
         public SmtpConfig Clone() { return (SmtpConfig)MemberwiseClone(); }
     }
 
@@ -78,6 +86,12 @@ namespace EasyConAlert
                 cfg.Smtp.From = Json.GetString(s, "from", "");
                 cfg.Smtp.To = Json.GetString(s, "to", "");
                 cfg.Smtp.Keywords = Json.GetString(s, "keywords", "");
+                cfg.Smtp.AttachImage = Json.GetBool(s, "attachImage", false);
+                cfg.Smtp.ImageFile = Json.GetString(s, "imageFile", cfg.Smtp.ImageFile);
+                cfg.Smtp.ImageMaxAge = Clamp(Json.GetInt(s, "imageMaxAge", cfg.Smtp.ImageMaxAge), 0, 86400);
+                cfg.Smtp.ImageCompress = Json.GetBool(s, "imageCompress", true);
+                cfg.Smtp.ImageMaxWidth = Clamp(Json.GetInt(s, "imageMaxWidth", cfg.Smtp.ImageMaxWidth), 0, 7680);
+                cfg.Smtp.ImageQuality = Clamp(Json.GetInt(s, "imageQuality", cfg.Smtp.ImageQuality), 10, 100);
             }
             return cfg;
         }
@@ -103,7 +117,13 @@ namespace EasyConAlert
             sb.AppendLine("    \"password\": " + Json.Escape(Smtp.Password ?? "") + ",");
             sb.AppendLine("    \"from\": " + Json.Escape(Smtp.From ?? "") + ",");
             sb.AppendLine("    \"to\": " + Json.Escape(Smtp.To ?? "") + ",");
-            sb.AppendLine("    \"keywords\": " + Json.Escape(Smtp.Keywords ?? ""));
+            sb.AppendLine("    \"keywords\": " + Json.Escape(Smtp.Keywords ?? "") + ",");
+            sb.AppendLine("    \"attachImage\": " + (Smtp.AttachImage ? "true" : "false") + ",");
+            sb.AppendLine("    \"imageFile\": " + Json.Escape(Smtp.ImageFile ?? "") + ",");
+            sb.AppendLine("    \"imageMaxAge\": " + Smtp.ImageMaxAge + ",");
+            sb.AppendLine("    \"imageCompress\": " + (Smtp.ImageCompress ? "true" : "false") + ",");
+            sb.AppendLine("    \"imageMaxWidth\": " + Smtp.ImageMaxWidth + ",");
+            sb.AppendLine("    \"imageQuality\": " + Smtp.ImageQuality);
             sb.AppendLine("  }");
             sb.AppendLine("}");
 

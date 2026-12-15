@@ -57,35 +57,31 @@ namespace EasyConAlert
         /// <summary>测试用：跳过证书校验（正式运行时始终为 false）。</summary>
         public static bool InsecureSkipCertCheckForTests = false;
 
-        /// <summary>异步发送；done(错误信息)，成功时为 null。</summary>
-        public static void SendAlertAsync(SmtpConfig cfg, AlertMessage msg, Action<string> done)
+        /// <summary>
+        /// 发送一条通知邮件（同步，调用方放到后台线程）。img 为附图（可为 null），
+        /// imageNote 写进正文，说明附图信息或没附图的原因（可为 null）。失败抛异常。
+        /// </summary>
+        public static void SendAlert(SmtpConfig cfg, AlertMessage msg, PreparedImage img, string imageNote)
         {
-            var c = cfg.Clone();
-            ThreadPool.QueueUserWorkItem(delegate
-            {
-                string err = null;
-                try
-                {
-                    Send(c, "[EasyCon] " + (msg.IsTest ? "[测试] " : "") + msg.Title, BuildBody(msg));
-                    Logger.Info(string.Format("邮件发送成功 → {0}  主题=[EasyCon] {1}", c.To, Logger.OneLine(msg.Title)));
-                }
-                catch (Exception ex)
-                {
-                    err = ex.Message;
-                    Logger.Error("邮件发送失败：" + ex.Message);
-                }
-                if (done != null) { try { done(err); } catch { } }
-            });
+            string subject = "[EasyCon] " + (msg.IsTest ? "[测试] " : "") + msg.Title;
+            Send(cfg, subject, BuildBody(msg, imageNote), img);
+            Logger.Info(string.Format("邮件发送成功 → {0}  主题={1}{2}", cfg.To, Logger.OneLine(subject),
+                img != null ? "  附图=" + img.Summary : ""));
         }
 
-        public static string BuildBody(AlertMessage msg)
+        public static string BuildBody(AlertMessage msg) { return BuildBody(msg, null); }
+
+        public static string BuildBody(AlertMessage msg, string imageNote)
         {
             return msg.Content + "\r\n\r\n时间：" + msg.Time.ToString("yyyy-MM-dd HH:mm:ss") +
                    (string.IsNullOrEmpty(msg.RemoteIp) ? "" : "\r\n来源：" + msg.RemoteIp) +
+                   (string.IsNullOrEmpty(imageNote) ? "" : "\r\n截图：" + imageNote) +
                    "\r\n\r\n—— EasyCon 本地推送接收器";
         }
 
-        public static void Send(SmtpConfig cfg, string subject, string body)
+        public static void Send(SmtpConfig cfg, string subject, string body) { Send(cfg, subject, body, null); }
+
+        public static void Send(SmtpConfig cfg, string subject, string body, PreparedImage img)
         {
             if (string.IsNullOrWhiteSpace(cfg.Host)) throw new InvalidOperationException("未填写 SMTP 服务器");
             var rcpts = KeywordFilter.Split((cfg.To ?? "").Replace(' ', ','));
@@ -155,7 +151,7 @@ namespace EasyConAlert
                     io.Command("RCPT TO:<" + addr + ">", 250, 251);
                 }
                 io.Command("DATA", 354);
-                io.WriteRaw(BuildMime(fromAddr, fromName, rcpts, subject, body));
+                io.WriteRaw(BuildMime(fromAddr, fromName, rcpts, subject, body, img));
                 io.Command(".", 250); // BuildMime 已以 CRLF 结尾
                 try { io.Command("QUIT", 221); } catch { }
             }
@@ -174,7 +170,7 @@ namespace EasyConAlert
             return ssl;
         }
 
-        private static string BuildMime(string fromAddr, string fromName, List<string> rcpts, string subject, string body)
+        private static string BuildMime(string fromAddr, string fromName, List<string> rcpts, string subject, string body, PreparedImage img)
         {
             var sb = new StringBuilder();
             sb.Append("From: ").Append(string.IsNullOrEmpty(fromName) ? "" : EncodeWord(fromName) + " ").Append('<').Append(fromAddr).Append(">\r\n");
@@ -185,13 +181,88 @@ namespace EasyConAlert
             string domain = fromAddr.Contains("@") ? fromAddr.Substring(fromAddr.IndexOf('@') + 1) : "localhost";
             sb.Append("Message-ID: <").Append(Guid.NewGuid().ToString("N")).Append('@').Append(domain).Append(">\r\n");
             sb.Append("MIME-Version: 1.0\r\n");
+            sb.Append("X-Mailer: EasyConAlert\r\n");
+            if (img == null || img.Data == null || img.Data.Length == 0)
+            {
+                sb.Append("Content-Type: text/plain; charset=utf-8\r\n");
+                sb.Append("Content-Transfer-Encoding: base64\r\n\r\n");
+                AppendBase64(sb, Encoding.UTF8.GetBytes(body ?? ""));
+                return sb.ToString();
+            }
+
+            // 图片放在正文里：multipart/related 包一份 HTML 正文（<img src="cid:...">）和图片本身；
+            // 另附纯文本正文给不显示 HTML 的邮箱客户端。
+            //   multipart/related
+            //     multipart/alternative
+            //       text/plain
+            //       text/html   ← 正文文字 + 截图
+            //     image/jpeg    ← Content-ID 被 HTML 引用
+            string related = "=_EasyConAlert_rel_" + Guid.NewGuid().ToString("N");
+            string alt = "=_EasyConAlert_alt_" + Guid.NewGuid().ToString("N");
+            string cid = "shot_" + Guid.NewGuid().ToString("N") + "@easyconalert";
+            string fileName = "screenshot_" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + img.Ext;
+
+            sb.Append("Content-Type: multipart/related; type=\"multipart/alternative\"; boundary=\"").Append(related).Append("\"\r\n\r\n");
+            sb.Append("This is a multi-part message in MIME format.\r\n\r\n");
+
+            sb.Append("--").Append(related).Append("\r\n");
+            sb.Append("Content-Type: multipart/alternative; boundary=\"").Append(alt).Append("\"\r\n\r\n");
+
+            sb.Append("--").Append(alt).Append("\r\n");
             sb.Append("Content-Type: text/plain; charset=utf-8\r\n");
+            sb.Append("Content-Transfer-Encoding: base64\r\n\r\n");
+            AppendBase64(sb, Encoding.UTF8.GetBytes(body ?? ""));
+
+            sb.Append("--").Append(alt).Append("\r\n");
+            sb.Append("Content-Type: text/html; charset=utf-8\r\n");
+            sb.Append("Content-Transfer-Encoding: base64\r\n\r\n");
+            AppendBase64(sb, Encoding.UTF8.GetBytes(BuildHtml(body, cid, img)));
+            sb.Append("--").Append(alt).Append("--\r\n\r\n");
+
+            sb.Append("--").Append(related).Append("\r\n");
+            sb.Append("Content-Type: ").Append(img.Mime).Append("; name=\"").Append(fileName).Append("\"\r\n");
             sb.Append("Content-Transfer-Encoding: base64\r\n");
-            sb.Append("X-Mailer: EasyConAlert\r\n\r\n");
-            string b64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(body ?? ""));
+            sb.Append("Content-ID: <").Append(cid).Append(">\r\n");
+            sb.Append("Content-Disposition: inline; filename=\"").Append(fileName).Append("\"\r\n\r\n");
+            AppendBase64(sb, img.Data);
+            sb.Append("--").Append(related).Append("--\r\n");
+            return sb.ToString();
+        }
+
+        /// <summary>HTML 正文：通知文字（保留换行）+ 截图（宽度自适应，手机上也不会撑出屏幕）。</summary>
+        private static string BuildHtml(string body, string cid, PreparedImage img)
+        {
+            string text = HtmlEncode(body ?? "").Replace("\r\n", "\n").Replace("\n", "<br>\r\n");
+            return "<!DOCTYPE html>\r\n<html><head><meta charset=\"utf-8\"></head>\r\n" +
+                   "<body style=\"font-family:'Microsoft YaHei',sans-serif;font-size:14px;line-height:1.6;color:#222\">\r\n" +
+                   "<div>" + text + "</div>\r\n" +
+                   "<div style=\"margin-top:12px\"><img src=\"cid:" + cid + "\" alt=\"截图\" width=\"" + img.Width + "\"" +
+                   " style=\"max-width:100%;height:auto;border:1px solid #ccc\"></div>\r\n" +
+                   "</body></html>\r\n";
+        }
+
+        private static string HtmlEncode(string s)
+        {
+            var sb = new StringBuilder(s.Length + 16);
+            foreach (char c in s)
+            {
+                switch (c)
+                {
+                    case '&': sb.Append("&amp;"); break;
+                    case '<': sb.Append("&lt;"); break;
+                    case '>': sb.Append("&gt;"); break;
+                    case '"': sb.Append("&quot;"); break;
+                    default: sb.Append(c); break;
+                }
+            }
+            return sb.ToString();
+        }
+
+        private static void AppendBase64(StringBuilder sb, byte[] data)
+        {
+            string b64 = Convert.ToBase64String(data);
             for (int i = 0; i < b64.Length; i += 76)
                 sb.Append(b64, i, Math.Min(76, b64.Length - i)).Append("\r\n");
-            return sb.ToString();
         }
 
         private static string TimeZoneOffset()

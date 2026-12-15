@@ -27,6 +27,11 @@ namespace EasyConAlert
         private TextBox txtToken, txtSound, txtHost, txtUser, txtPwd, txtFrom, txtTo, txtKeywords;
         private Button btnTestMail;
         private Label lblMailStatus;
+        private CheckBox chkImage, chkCompress;
+        private TextBox txtImageFile;
+        private NumericUpDown numImageAge, numMaxWidth, numQuality;
+        private Button btnCheckImage;
+        private Label lblImageStatus;
 
         public SettingsForm(AppConfig cfg, Func<string, string, string> sendTest, Action showHistory)
         {
@@ -112,7 +117,10 @@ namespace EasyConAlert
             left.Controls.Add(BuildGeneral());
             left.Controls.Add(testBox);
             cols.Controls.Add(left, 0, 0);
-            cols.Controls.Add(BuildMail(), 1, 0);
+            var right = new TableLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 1, Margin = new Padding(0), Anchor = AnchorStyles.Top | AnchorStyles.Left };
+            right.Controls.Add(BuildMail());
+            right.Controls.Add(BuildImage());
+            cols.Controls.Add(right, 1, 0);
             root.Controls.Add(cols);
 
             // ---- 底部：按钮 ----
@@ -268,6 +276,49 @@ namespace EasyConAlert
             return box;
         }
 
+        private Control BuildImage()
+        {
+            var box = NewGroup("邮件附图（伊机控采集卡截图）");
+            var g = NewGrid(3);
+
+            chkImage = new CheckBox { Text = "发邮件时附带截图", AutoSize = true };
+            AddRow(g, "", chkImage, null, 2);
+
+            txtImageFile = new TextBox { Width = S(230) };
+            var btnBrowse = new Button { Text = "浏览…", AutoSize = true, MinimumSize = new Size(S(64), 0), Margin = new Padding(S(4), S(2), 0, S(2)) };
+            btnBrowse.Click += OnBrowseImage;
+            AddRow(g, "截图文件：", txtImageFile, btnBrowse);
+            AddHint(g, "伊机控脚本用 WRITEFILE 写出的截图文件（也可以是 .png / .jpg）");
+
+            numImageAge = Num(0, 86400, S(80));
+            AddRow(g, "有效期(秒)：", numImageAge, null);
+            AddHint(g, "超过这么久没更新的截图不附带，防止发出旧图；0=不限制");
+
+            chkCompress = new CheckBox { Text = "压缩", AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(0, S(5), S(6), 0) };
+            numMaxWidth = Num(0, 7680, S(70));
+            numQuality = Num(10, 100, S(56));
+            var compRow = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = false, Margin = new Padding(S(3), 0, 0, 0), Anchor = AnchorStyles.Left };
+            compRow.Controls.Add(chkCompress);
+            compRow.Controls.Add(new Label { Text = "最大宽度", AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(0, S(6), S(2), 0) });
+            compRow.Controls.Add(numMaxWidth);
+            compRow.Controls.Add(new Label { Text = "质量", AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(S(6), S(6), S(2), 0) });
+            compRow.Controls.Add(numQuality);
+            AddRow(g, "图片大小：", compRow, null, 2);
+            AddHint(g, "缩小并转成 JPEG：1280 宽、质量 75 约 100~200 KB；宽度 0=不缩放");
+            chkCompress.CheckedChanged += delegate { numMaxWidth.Enabled = numQuality.Enabled = chkCompress.Checked; };
+
+            btnCheckImage = new Button { Text = "检查截图 / 压缩效果", AutoSize = true, MinimumSize = new Size(S(110), S(28)), Anchor = AnchorStyles.Left };
+            btnCheckImage.Click += OnCheckImage;
+            AddRow(g, "", btnCheckImage, null, 2);
+            lblImageStatus = new Label { AutoSize = true, MaximumSize = new Size(S(330), 0), Text = "「发送测试邮件」也会带上当前截图（不检查有效期）", ForeColor = SystemColors.GrayText, Anchor = AnchorStyles.Left, Margin = new Padding(S(3), 0, S(3), S(3)) };
+            g.Controls.Add(new Label { AutoSize = true, Text = "" });
+            g.Controls.Add(lblImageStatus);
+            g.SetColumnSpan(lblImageStatus, 2);
+
+            box.Controls.Add(g);
+            return box;
+        }
+
         // ---------------- 布局辅助 ----------------
         /// <summary>分组：粗体标题 + 分隔线 + 内容（用 TableLayoutPanel 代替 GroupBox，自动尺寸更可靠）。</summary>
         private TableLayoutPanel NewGroup(string title)
@@ -371,6 +422,13 @@ namespace EasyConAlert
             txtFrom.Text = c.Smtp.From;
             txtTo.Text = c.Smtp.To;
             txtKeywords.Text = c.Smtp.Keywords;
+            chkImage.Checked = c.Smtp.AttachImage;
+            txtImageFile.Text = c.Smtp.ImageFile;
+            numImageAge.Value = Math.Max(0, Math.Min(86400, c.Smtp.ImageMaxAge));
+            chkCompress.Checked = c.Smtp.ImageCompress;
+            numMaxWidth.Value = Math.Max(0, Math.Min(7680, c.Smtp.ImageMaxWidth));
+            numQuality.Value = Math.Max(10, Math.Min(100, c.Smtp.ImageQuality));
+            numMaxWidth.Enabled = numQuality.Enabled = chkCompress.Checked;
 
             SyncPresetFromFields();
             cboPreset.SelectedIndexChanged += delegate { OnPresetChanged(); };
@@ -412,6 +470,12 @@ namespace EasyConAlert
             c.Smtp.From = txtFrom.Text.Trim();
             c.Smtp.To = txtTo.Text.Trim();
             c.Smtp.Keywords = txtKeywords.Text.Trim();
+            c.Smtp.AttachImage = chkImage.Checked;
+            c.Smtp.ImageFile = txtImageFile.Text.Trim().Trim('"');
+            c.Smtp.ImageMaxAge = (int)numImageAge.Value;
+            c.Smtp.ImageCompress = chkCompress.Checked;
+            c.Smtp.ImageMaxWidth = (int)numMaxWidth.Value;
+            c.Smtp.ImageQuality = (int)numQuality.Value;
             return c;
         }
 
@@ -516,20 +580,93 @@ namespace EasyConAlert
             ThreadPool.QueueUserWorkItem(delegate
             {
                 string err = null;
-                try { Mailer.Send(c, "[EasyCon] " + msg.Title, Mailer.BuildBody(msg)); }
+                PreparedImage img = null;
+                string note = null;
+                if (c.AttachImage)
+                {
+                    string reason;
+                    try { img = ShotImage.Prepare(c, true, out reason); }
+                    catch (Exception ex) { reason = ex.Message; }
+                    note = img != null ? img.Summary : "未附带（" + reason + "）";
+                }
+                try { Mailer.Send(c, "[EasyCon] " + msg.Title, Mailer.BuildBody(msg, note), img); }
                 catch (Exception ex) { err = ex.Message; }
-                if (err == null) Logger.Info("测试邮件发送成功 → " + c.To);
+                if (err == null) Logger.Info("测试邮件发送成功 → " + c.To + (note != null ? "  截图：" + note : ""));
                 else Logger.Error("测试邮件发送失败：" + err);
                 try
                 {
                     BeginInvoke((Action)delegate
                     {
                         btnTestMail.Enabled = true;
-                        SetMailStatus(err == null ? "✔ 发送成功，请查收 " + c.To : "✘ 发送失败：" + err, err == null);
+                        SetMailStatus(err == null
+                            ? "✔ 发送成功，请查收 " + c.To + (note != null ? "\n截图：" + note : "")
+                            : "✘ 发送失败：" + err, err == null);
                     });
                 }
                 catch { } // 窗口已关闭
             });
+        }
+
+        private void OnBrowseImage(object sender, EventArgs e)
+        {
+            using (var dlg = new OpenFileDialog
+            {
+                Title = "选择伊机控写出的截图文件",
+                Filter = "截图文件 (*.txt;*.png;*.jpg;*.jpeg;*.bmp)|*.txt;*.png;*.jpg;*.jpeg;*.bmp|所有文件 (*.*)|*.*",
+                CheckFileExists = false,
+            })
+            {
+                try
+                {
+                    string cur = txtImageFile.Text.Trim().Trim('"');
+                    string dir = cur.Length > 0 ? Path.GetDirectoryName(cur) : null;
+                    if (!string.IsNullOrEmpty(dir) && Directory.Exists(dir)) { dlg.InitialDirectory = dir; dlg.FileName = Path.GetFileName(cur); }
+                }
+                catch { }
+                if (dlg.ShowDialog(this) == DialogResult.OK) txtImageFile.Text = dlg.FileName;
+            }
+        }
+
+        /// <summary>按当前表单（未保存也可以）读取截图并压缩一次，显示尺寸和大小。</summary>
+        private void OnCheckImage(object sender, EventArgs e)
+        {
+            var c = CollectValues().Smtp;
+            btnCheckImage.Enabled = false;
+            SetImageStatus("正在读取…", Color.Gray);
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                string text;
+                bool ok = false;
+                try
+                {
+                    string reason;
+                    var img = ShotImage.Prepare(c, true, out reason);
+                    if (img == null) text = "✘ " + reason;
+                    else
+                    {
+                        ok = true;
+                        double age = (DateTime.Now - img.FileTime).TotalSeconds;
+                        text = "✔ 将发送：" + img.Summary + "\n截图文件 " + ShotImage.FormatAge(age) + "前更新" +
+                               (c.ImageMaxAge > 0 && age > c.ImageMaxAge ? "（已超过有效期，收到推送时不会附带）" : "");
+                    }
+                }
+                catch (Exception ex) { text = "✘ 处理截图出错：" + ex.Message; }
+                try
+                {
+                    BeginInvoke((Action)delegate
+                    {
+                        btnCheckImage.Enabled = true;
+                        SetImageStatus(text, ok ? Color.FromArgb(0, 128, 0) : Color.FromArgb(200, 0, 0));
+                    });
+                }
+                catch { }
+            });
+        }
+
+        private void SetImageStatus(string text, Color color)
+        {
+            lblImageStatus.Text = text;
+            lblImageStatus.ForeColor = color;
         }
 
         private void SetMailStatus(string text, bool ok)
@@ -544,6 +681,11 @@ namespace EasyConAlert
             if (c.Smtp.Enabled && (string.IsNullOrEmpty(c.Smtp.Host) || string.IsNullOrEmpty(c.Smtp.To)))
             {
                 MessageBox.Show(this, "已启用邮件通知，请填写 SMTP 服务器和收件人。", Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            if (c.Smtp.Enabled && c.Smtp.AttachImage && c.Smtp.ImageFile.Length == 0)
+            {
+                MessageBox.Show(this, "已勾选「发邮件时附带截图」，请填写截图文件路径。", Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
             if (c.SoundFile.Length > 0 && !File.Exists(c.SoundFile))

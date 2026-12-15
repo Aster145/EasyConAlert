@@ -174,11 +174,12 @@
 
 ```
 $img = FRAME()
-WRITEFILE("D:/EasyConShots/shot.txt", $img)
+WRITEFILE "D:/EasyConShots/shot.txt", $img
 ALERT 出闪了!!!
 ```
 
-- 文件夹 `D:/EasyConShots` 需要先建好；路径用正斜杠 `/` 可以避免转义问题。
+- `WRITEFILE` 是语句写法：`WRITEFILE "路径", $变量`，**不要加括号**（写成 `WRITEFILE(...)` 会报「需要<RightParen>但是意外的<,>」）。
+- 文件夹 `D:/EasyConShots` 需要先建好：文件夹不存在时伊机控**不会报错，只是写不进去**。路径用正斜杠 `/` 可以避免转义问题。
 - 只截一部分也可以：`FRAME(x, y, 宽, 高)`。
 - **不要用 `ALERT $img` 直接推送 Base64**：伊机控会把 ALERT 的完整内容写进日志窗口和日志文件，一张图有好几 MB。
 
